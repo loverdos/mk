@@ -2,121 +2,144 @@
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 
-use shellme::*;
-use std::process::{exit, Command};
-
-macro_rules! make_yes_no_enum {
-    ($name:ident) => {
-        #[allow(dead_code)]
-        pub enum $name {
-            Yes,
-            No,
-        }
-        impl $name {
-            pub fn yes(&self) -> bool {
-                matches!(self, $name::Yes)
-            }
-        }
-    };
-}
-
-make_yes_no_enum!(ShouldExit);
-
-fn exec(program: &str, args: Strs, should_exit: ShouldExit) -> i32 {
-    let mut cmd = Command::new(program);
-
-    cmd.args(args);
-    cmd.args(cli::program_args());
-
-    eprintln!("Running: {:?}", cmd);
-    let status = cmd
-        .status()
-        .unwrap_or_else(|_| panic!("Could not run {:?}", program))
-        .code()
-        .unwrap();
-
-    if should_exit.yes() {
-        exit(status);
-    }
-
-    status
-}
-
-fn run_program_if_file_exists(
-    program: &str,
-    args: Strs,
-    should_exit: ShouldExit,
-    file: &str,
-) {
-    if file.is_file() {
-        exec(program, args, should_exit);
-    }
-}
-
-fn run_program_if_exists(program: &str, should_exit: ShouldExit) {
-    if program.is_exec() {
-        exec(program, NO_STRS, should_exit);
-    }
-}
+use mk::*;
 
 fn main() {
-    // advise on submodules
-    if ".gitmodules".is_file() {
-        eprintln!("You may want to run: git submodule --init --recursive");
+    let mut plan = Plan::new();
+    plan.discover_std_stuff();
+
+    // TODO: args
+    fn args<'a>() -> &'a [&'a str] {
+        &[]
     }
 
     // custom build script
-    run_program_if_exists("./build.sh", ShouldExit::Yes);
-
-    // custom make script
-    run_program_if_exists("./make.sh", ShouldExit::Yes);
-
-    // just
-    run_program_if_file_exists("just", NO_STRS, ShouldExit::Yes, "Justfile");
-    run_program_if_file_exists("just", NO_STRS, ShouldExit::Yes, "justfile");
-
-    // The venerable make
-    run_program_if_file_exists("make", NO_STRS, ShouldExit::Yes, "Makefile");
-    run_program_if_file_exists("make", NO_STRS, ShouldExit::Yes, "makefile");
-    run_program_if_file_exists("make", NO_STRS, ShouldExit::Yes, "GNUmakefile");
-
-    // cargo
-    run_program_if_file_exists("cargo", &["build"], ShouldExit::Yes, "Cargo.toml");
-
-    // sbt (Scala)
-    run_program_if_file_exists("sbt", &["compile"], ShouldExit::Yes, "build.sbt");
-
-    // gradle
-    run_program_if_file_exists("gradle", &["build"], ShouldExit::Yes, "build.gradle");
-
-    // dune (OCaml)
-    run_program_if_file_exists("dune", &["build"], ShouldExit::Yes, "dune");
-
-    // bazel
-    run_program_if_file_exists(
-        "bazel",
-        &["build", "--spawn_strategy=local", "//..."],
-        ShouldExit::Yes,
-        "BUILD",
+    // TODO: args
+    plan.add_builder_if_exec(
+        "./build.sh",
+        args(),
+        BuilderType::BuildSh,
+        ShouldContinue::No,
     );
 
-    // cmake ...
-    if "CMakeLists.txt".is_file() {
-        // ... with build/ folder
-        if "build".is_folder() {
-            // TODO
-            eprintln!("Run this: cd build && cmake .. && make");
-            exit(0);
-        } else {
-            // ... just cmake
-            run_program_if_file_exists(
-                "cmake",
-                &["."],
-                ShouldExit::Yes,
-                "CMakeLists.txt",
-            );
+    // custom make script
+    // TODO: args
+    plan.add_builder_if_exec(
+        "./make.sh",
+        args(),
+        BuilderType::MakeSh,
+        ShouldContinue::No,
+    );
+
+    // just
+    // TODO: args
+    for justfile in ["Justfile", "justfile"] {
+        if plan.add_builder_if_file(
+            justfile,
+            "just",
+            args(),
+            BuilderType::Just,
+            ShouldContinue::No,
+        ) {
+            break;
         }
     }
 
-    eprintln!("I don't know how to build this project!");
+    // The venerable make
+    for makefile in ["Makefile", "makefile", "GNUmakefile"] {
+        if plan.add_builder_if_file(
+            makefile,
+            "make",
+            &["-f", makefile],
+            BuilderType::Make,
+            ShouldContinue::No,
+        ) {
+            break;
+        }
+    }
+
+    // cargo
+    plan.add_builder_if_file(
+        "Cargo.toml",
+        "cargo",
+        &["build"],
+        BuilderType::Cargo,
+        ShouldContinue::No,
+    );
+
+    // sbt (Scala)
+    plan.add_builder_if_file(
+        "build.sbt",
+        "sbt",
+        &["compile"],
+        BuilderType::Sbt,
+        ShouldContinue::No,
+    );
+
+    // gradle
+    plan.add_builder_if_file(
+        "build.gradle",
+        "gradle",
+        &["build"],
+        BuilderType::Gradle,
+        ShouldContinue::No,
+    );
+
+    // dune (OCaml)
+    plan.add_builder_if_file(
+        "dune",
+        "dune",
+        &["build"],
+        BuilderType::Dune,
+        ShouldContinue::No,
+    );
+
+    // bazel
+    plan.add_builder_if_file(
+        "BUILD",
+        "bazel",
+        &["build", "--spawn_strategy=local", "//..."],
+        BuilderType::Bazel,
+        ShouldContinue::No,
+    );
+
+    if STR_CMAKELISTS_TXT.is_file() {
+        let instruction = if STR_BUILD.is_folder() {
+            Instruction::Suggest("Run this: cd build && cmake .. && make".str())
+        } else {
+            Instruction::Build {
+                builder_type: BuilderType::Cmake,
+                run_cmd: RunCmd::new("cmake".str(), vec![".".str()]),
+                should_continue: ShouldContinue::No,
+                preconditions: vec![],
+            }
+        };
+
+        plan.add_instruction(instruction);
+
+        // plan.add_instruction(Instruction::If(
+        //     Condition::File("CMakeLists.txt".str()),
+        //     Box::new(Instruction::If(
+        //         Condition::Folder("build".str()),
+        //         Box::new(Instruction::Suggest(
+        //             "Run this: cd build && cmake .. && make".str(),
+        //         )),
+        //         Box::new(Instruction::Build {
+        //             builder_type: BuilderType::Cmake,
+        //             run_cmd: RunCmd::new("cmake".str(), vec![".".str()]),
+        //             should_continue: ShouldContinue::No,
+        //             preconditions: vec![],
+        //         }),
+        //     )),
+        //     Box::new(Instruction::NoOp),
+        // ));
+    }
+
+    if !plan.has_builders() {
+        plan.suggest("Could not find any known build system.");
+    }
+
+    log!("Plan: {:#?}", plan);
+
+    VM::new().execute_plan(&plan);
 }

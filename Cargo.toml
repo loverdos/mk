@@ -1,12 +1,15 @@
 [package]
 name = "mk"
-version = "0.14.0"
+version = "0.16.0"
 authors = ["https://github.com/loverdos"]
-edition = "2021"
+edition = "2024"
 readme = "README.md"
-keywords = ["make", "build"]
+keywords = ["make", "build", "provenance"]
 
 [dependencies]
-which = "6.0.0"
-execute = "0.2.13"
-shellme = { git = "https://github.com/loverdos/shellme", tag = "v0.6.0"}
+console = "0.16.2"
+
+
+[dependencies.shellme]
+git = "https://github.com/loverdos/shellme"
+rev = "e0e498d8c5bd36d915edf5ab8a5863b3e7a4831f" # v0.9.0
